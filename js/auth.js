@@ -1,5 +1,6 @@
 const _AUTH_PW_KEY  = 'reseptikirja_pw';
 const _AUTH_URL_KEY = 'reseptikirja_worker';
+const DEFAULT_WORKER_URL = 'https://resepti-proxy.mattijkakko.workers.dev';
 
 function getWorkerUrl() { return (localStorage.getItem(_AUTH_URL_KEY) || '').replace(/\/$/, ''); }
 function getPassword()  { return localStorage.getItem(_AUTH_PW_KEY) || ''; }
@@ -59,7 +60,7 @@ function _showLogin(onSuccess) {
   const btn   = overlay.querySelector('#l-btn');
   const errEl = overlay.querySelector('#l-err');
 
-  urlEl.value = getWorkerUrl();
+  urlEl.value = getWorkerUrl() || DEFAULT_WORKER_URL;
 
   async function tryLogin() {
     const url = urlEl.value.trim().replace(/\/$/, '');
