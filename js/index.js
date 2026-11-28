@@ -5,11 +5,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const countEl  = document.getElementById('recipe-count');
   const emptyEl  = document.getElementById('empty-state');
 
-  function esc(s) {
-    const d = document.createElement('div');
-    d.textContent = String(s);
-    return d.innerHTML;
-  }
+  function esc(s) { return escapeHtml(s); }
 
   function render(recipes) {
     countEl.textContent = recipes.length ? `${recipes.length} reseptiä` : '';
