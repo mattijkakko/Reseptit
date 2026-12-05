@@ -332,7 +332,7 @@ Tärkeää:
     };
 
     upsertRecipe(recipe);
-    location.href = `resepti.html?id=${recipe.id}`;
+    location.href = `resepti.html?id=${encodeURIComponent(recipe.id)}`;
   }
 
   function esc(s) { return escapeHtml(s); }
