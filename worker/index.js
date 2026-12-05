@@ -1,59 +1,172 @@
-const CORS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, X-Auth-Password',
-};
+// resepti-proxy: turns a recipe screenshot into structured recipe JSON using Claude.
+//
+// Endpoints (all require the X-Auth-Password header):
+//   POST /verify   -> { ok: true }
+//   POST /analyze  body { image: "<base64 JPEG>" } -> { recipe: {...} }
+//
+// The prompt, model and token limit live here, not in the browser, so the
+// worker cannot be used as a general-purpose Anthropic API proxy.
 
-function json(data, status = 200) {
+const MAX_IMAGE_BASE64_CHARS = 7_000_000; // ~5 MB decoded, the API's per-image limit
+const MAX_BODY_BYTES = MAX_IMAGE_BASE64_CHARS + 1024;
+
+const EXTRACT_PROMPT = `Analysoi tämä reseptikuvakaappaus ja palauta reseptin tiedot AINOASTAAN seuraavan JSON-rakenteen mukaisesti. Älä lisää mitään muuta tekstiä vastauksen ympärille.
+
+{
+  "title": "reseptin nimi",
+  "servings": 4,
+  "servingsUnit": "annosta",
+  "sections": [
+    {
+      "name": "osion otsikko tai tyhjä merkkijono",
+      "ingredients": [
+        { "amount": "400", "unit": "g", "name": "maustamattomia broilerinsuikaleita" }
+      ]
+    }
+  ],
+  "instructions": ["Vaihe 1 teksti.", "Vaihe 2 teksti."],
+  "notes": "vinkit tai tyhjä merkkijono jos ei vinkkejä",
+  "tags": ["pasta", "kana", "arkiruoka"]
+}
+
+Tärkeää:
+- amount on aina merkkijono (esim. "½", "2-3", "400")
+- Jos reseptissä ei ole osioita, käytä yhtä osiota tyhjällä nimellä
+- tags: ehdota 2-4 kuvaavaa kategoriaa suomeksi`;
+
+const encoder = new TextEncoder();
+
+function timingSafeEqual(a, b) {
+  const aBytes = encoder.encode(a);
+  const bBytes = encoder.encode(b);
+  // Don't return early on length mismatch: that would leak the secret's length.
+  if (aBytes.byteLength !== bBytes.byteLength) {
+    return !crypto.subtle.timingSafeEqual(aBytes, aBytes);
+  }
+  return crypto.subtle.timingSafeEqual(aBytes, bBytes);
+}
+
+function corsHeaders(request, env) {
+  const origin = request.headers.get('Origin') || '';
+  const allowed = (env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean);
+  const headers = {
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, X-Auth-Password',
+    'Access-Control-Max-Age': '86400',
+    'Vary': 'Origin',
+  };
+  if (allowed.includes(origin)) headers['Access-Control-Allow-Origin'] = origin;
+  return headers;
+}
+
+function json(data, status, cors) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { ...CORS, 'Content-Type': 'application/json' },
+    headers: { ...cors, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
   });
+}
+
+async function analyze(request, env, cors) {
+  const length = Number(request.headers.get('Content-Length') || 0);
+  if (length > MAX_BODY_BYTES) return json({ error: 'Kuva on liian suuri' }, 413, cors);
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'Virheellinen pyyntö' }, 400, cors);
+  }
+
+  const image = body?.image;
+  if (typeof image !== 'string' || image.length === 0) {
+    return json({ error: 'Kuva puuttuu' }, 400, cors);
+  }
+  if (image.length > MAX_IMAGE_BASE64_CHARS) {
+    return json({ error: 'Kuva on liian suuri' }, 413, cors);
+  }
+  // Base64 JPEG data always starts with "/9j/" (bytes FF D8 FF).
+  if (!/^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(image)) {
+    return json({ error: 'Kuvan pitää olla JPEG' }, 400, cors);
+  }
+
+  let upstream;
+  try {
+    upstream = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': env.ANTHROPIC_API_KEY,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model: env.MODEL,
+        max_tokens: 2048,
+        messages: [{
+          role: 'user',
+          content: [
+            { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image } },
+            { type: 'text', text: EXTRACT_PROMPT },
+          ],
+        }],
+      }),
+    });
+  } catch (e) {
+    console.error('Anthropic request failed', e);
+    return json({ error: 'Analyysipalvelu ei vastannut' }, 502, cors);
+  }
+
+  if (!upstream.ok) {
+    // Log details for `wrangler tail`, but don't expose them to the client.
+    console.error('Anthropic API error', upstream.status, await upstream.text());
+    const status = upstream.status === 429 ? 429 : 502;
+    return json({ error: 'Analyysi epäonnistui' }, status, cors);
+  }
+
+  const data = await upstream.json();
+  const text = data.content?.find(c => c.type === 'text')?.text || '';
+  const match = text.match(/\{[\s\S]*\}/);
+  let recipe;
+  try {
+    recipe = match ? JSON.parse(match[0]) : null;
+  } catch {
+    recipe = null;
+  }
+  if (!recipe || typeof recipe !== 'object') {
+    return json({ error: 'Kuvasta ei saatu reseptiä' }, 422, cors);
+  }
+  return json({ recipe }, 200, cors);
 }
 
 export default {
   async fetch(request, env) {
+    const cors = corsHeaders(request, env);
+
     if (request.method === 'OPTIONS') {
-      return new Response(null, { headers: CORS });
+      return new Response(null, { status: 204, headers: cors });
+    }
+    if (request.method !== 'POST') {
+      return json({ error: 'Metodia ei tueta' }, 405, cors);
+    }
+
+    // Throttle per client IP before checking the password, so the password
+    // can't be brute-forced quickly.
+    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+    const { success } = await env.RATE_LIMITER.limit({ key: ip });
+    if (!success) return json({ error: 'Liian monta pyyntöä, yritä hetken päästä' }, 429, cors);
+
+    if (!env.AUTH_PASSWORD || !env.ANTHROPIC_API_KEY || !env.MODEL) {
+      console.error('Worker is missing AUTH_PASSWORD, ANTHROPIC_API_KEY or MODEL');
+      return json({ error: 'Palvelin on konfiguroitu väärin' }, 500, cors);
     }
 
     const password = request.headers.get('X-Auth-Password') || '';
-    if (!env.AUTH_PASSWORD || password !== env.AUTH_PASSWORD) {
-      return json({ error: 'Luvaton pyyntö' }, 401);
+    if (!timingSafeEqual(password, env.AUTH_PASSWORD)) {
+      return json({ error: 'Luvaton pyyntö' }, 401, cors);
     }
 
     const { pathname } = new URL(request.url);
-
-    if (pathname === '/verify') {
-      return json({ ok: true });
-    }
-
-    if (pathname === '/analyze' && request.method === 'POST') {
-      let messages;
-      try {
-        ({ messages } = await request.json());
-      } catch {
-        return json({ error: 'Virheellinen pyyntö' }, 400);
-      }
-
-      const resp = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': env.ANTHROPIC_API_KEY,
-          'anthropic-version': '2023-06-01',
-        },
-        body: JSON.stringify({
-          model: 'claude-haiku-4-5-20251001',
-          max_tokens: 2048,
-          messages,
-        }),
-      });
-
-      const data = await resp.json();
-      return json(data, resp.status);
-    }
-
-    return json({ error: 'Ei löydy' }, 404);
+    if (pathname === '/verify') return json({ ok: true }, 200, cors);
+    if (pathname === '/analyze') return analyze(request, env, cors);
+    return json({ error: 'Ei löydy' }, 404, cors);
   },
 };

@@ -81,19 +81,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     try {
       const resp = await fetch(getWorkerUrl() + '/analyze', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Auth-Password': getPassword(),
-        },
-        body: JSON.stringify({
-          messages: [{
-            role: 'user',
-            content: [
-              { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: imageBase64 } },
-              { type: 'text', text: EXTRACT_PROMPT }
-            ]
-          }]
-        })
+        headers: { 'Content-Type': 'application/json', 'X-Auth-Password': getPassword() },
+        body: JSON.stringify({ image: imageBase64 }),
       });
 
       if (resp.status === 401) {
@@ -103,16 +92,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         return;
       }
 
-      if (!resp.ok) {
-        const err = await resp.json().catch(() => ({}));
-        throw new Error(err.error?.message || `HTTP ${resp.status}`);
-      }
-
-      const data = await resp.json();
-      const text = data.content?.[0]?.text || '';
-      const match = text.match(/\{[\s\S]*\}/);
-      if (!match) throw new Error('Vastauksessa ei ollut JSON-dataa.');
-      const parsed = JSON.parse(match[0]);
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      const parsed = data.recipe;
       populateForm(parsed);
       toast('Resepti poimittu kuvasta!');
     } catch (e) {
@@ -123,30 +105,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       analyzeBtn.textContent = 'Analysoi kuva';
     }
   }
-
-  const EXTRACT_PROMPT = `Analysoi tämä reseptikuvakaappaus ja palauta reseptin tiedot AINOASTAAN seuraavan JSON-rakenteen mukaisesti. Älä lisää mitään muuta tekstiä vastauksen ympärille.
-
-{
-  "title": "reseptin nimi",
-  "servings": 4,
-  "servingsUnit": "annosta",
-  "sections": [
-    {
-      "name": "osion otsikko tai tyhjä merkkijono",
-      "ingredients": [
-        { "amount": "400", "unit": "g", "name": "maustamattomia broilerinsuikaleita" }
-      ]
-    }
-  ],
-  "instructions": ["Vaihe 1 teksti.", "Vaihe 2 teksti."],
-  "notes": "vinkit tai tyhjä merkkijono jos ei vinkkejä",
-  "tags": ["pasta", "kana", "arkiruoka"]
-}
-
-Tärkeää:
-- amount on aina merkkijono (esim. "½", "2-3", "400")
-- Jos reseptissä ei ole osioita, käytä yhtä osiota tyhjällä nimellä
-- tags: ehdota 2-4 kuvaavaa kategoriaa suomeksi`;
 
   // ── Form population ──────────────────────────────────────────────────
   function populateForm(r) {
