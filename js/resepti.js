@@ -13,7 +13,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   render();
 
   document.getElementById('btn-edit').addEventListener('click', () => {
-    location.href = `lisaa.html?id=${id}`;
+    location.href = `lisaa.html?id=${encodeURIComponent(id)}`;
   });
   document.getElementById('btn-delete').addEventListener('click', () => {
     if (confirm(`Poistetaanko resepti "${recipe.title}"?`)) {
@@ -42,11 +42,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     return String(result).replace('.', ',');
   }
 
-  function esc(s) {
-    const d = document.createElement('div');
-    d.textContent = String(s ?? '');
-    return d.innerHTML;
-  }
+  function esc(s) { return escapeHtml(s); }
 
   function renderIngredients() {
     const el = document.getElementById('ingredients');
