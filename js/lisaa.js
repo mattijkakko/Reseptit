@@ -1,7 +1,9 @@
 document.addEventListener('DOMContentLoaded', async () => {
   await requireAuth();
 
+  // Only edit when ?id= matches a saved recipe; any other id opens a new recipe.
   const editId = new URLSearchParams(location.search).get('id');
+  const existing = editId ? getRecipe(editId) : null;
   let imageBase64 = null;
   let tags = [];
 
@@ -167,12 +169,9 @@ Tärkeää:
   }
 
   // ── Load existing recipe for editing ─────────────────────────────────
-  if (editId) {
-    const existing = getRecipe(editId);
-    if (existing) {
-      document.getElementById('page-title').textContent = 'Muokkaa reseptiä';
-      populateForm(existing);
-    }
+  if (existing) {
+    document.getElementById('page-title').textContent = 'Muokkaa reseptiä';
+    populateForm(existing);
   } else {
     addSection({ name: '', ingredients: [{}] });
     addStep('');
@@ -321,7 +320,7 @@ Tärkeää:
     const servingsUnit = document.getElementById('servings-unit').value.trim() || 'annosta';
 
     const recipe = {
-      id: editId || generateId(),
+      id: existing ? existing.id : generateId(),
       title,
       servings,
       servingsUnit,
@@ -329,7 +328,7 @@ Tärkeää:
       instructions,
       notes: document.getElementById('notes').value.trim(),
       tags: [...tags],
-      createdAt: editId ? getRecipe(editId)?.createdAt : new Date().toISOString(),
+      createdAt: existing ? existing.createdAt : new Date().toISOString(),
     };
 
     upsertRecipe(recipe);
