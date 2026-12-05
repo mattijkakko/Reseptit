@@ -45,8 +45,19 @@ document.addEventListener('DOMContentLoaded', async () => {
       document.getElementById('upload-hint').style.display = 'none';
     } catch (e) {
       console.error(e);
+      clearImage(); // don't keep (and later analyze) the previously selected image
       toast('Kuvan lukeminen epäonnistui.');
+    } finally {
+      fileInput.value = ''; // allow picking the same file again
     }
+  }
+
+  function clearImage() {
+    imageBase64 = null;
+    previewImg.removeAttribute('src');
+    previewImg.style.display = 'none';
+    analyzeBtn.disabled = true;
+    document.getElementById('upload-hint').style.display = '';
   }
 
   function toJpegDataUrl(file) {
