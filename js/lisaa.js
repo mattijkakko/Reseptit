@@ -65,16 +65,25 @@ document.addEventListener('DOMContentLoaded', async () => {
       const url = URL.createObjectURL(file);
       const img = new Image();
       img.onload = () => {
-        const scale = Math.min(1, MAX_IMAGE_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(img.naturalWidth * scale);
-        canvas.height = Math.round(img.naturalHeight * scale);
-        const ctx = canvas.getContext('2d');
-        ctx.fillStyle = '#fff'; // transparent PNG areas would otherwise turn black
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        URL.revokeObjectURL(url);
-        resolve(canvas.toDataURL('image/jpeg', 0.85));
+        try {
+          const scale = Math.min(1, MAX_IMAGE_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+          const canvas = document.createElement('canvas');
+          // At least 1 px, or an extreme aspect ratio rounds a side to 0 and yields "data:,".
+          canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+          canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) throw new Error('Canvas 2D context unavailable');
+          ctx.fillStyle = '#fff'; // transparent PNG areas would otherwise turn black
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+          if (!dataUrl.startsWith('data:image/jpeg')) throw new Error('JPEG encoding failed');
+          resolve(dataUrl);
+        } catch (e) {
+          reject(e); // otherwise the promise never settles and no error is shown
+        } finally {
+          URL.revokeObjectURL(url);
+        }
       };
       img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Image decode failed')); };
       img.src = url;
