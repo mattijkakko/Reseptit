@@ -17,6 +17,8 @@ concurrency:
 
 jobs:
   deploy:
+    # workflow_dispatch can be started from any branch: only deploy main.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -27,3 +29,5 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: worker
+          # Pinned so a new Wrangler release can't change a deploy unnoticed.
+          wranglerVersion: '4.171.0'
