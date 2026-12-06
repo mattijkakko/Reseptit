@@ -15,6 +15,18 @@ function clearAuth() {
   localStorage.removeItem(_AUTH_URL_KEY);
 }
 
+// Turns a failed worker response into a readable Finnish message. Older
+// worker versions returned the upstream error object in `error`, so only a
+// string is shown as-is.
+function workerErrorMessage(status, data) {
+  if (status === 429) return 'Liian monta pyyntöä. Yritä hetken päästä uudelleen.';
+  const err = data && data.error;
+  if (typeof err === 'string' && err) return err;
+  if (err && typeof err.message === 'string' && err.message) return err.message;
+  if (status >= 500) return `Palvelinvirhe (HTTP ${status}). Yritä myöhemmin uudelleen.`;
+  return `HTTP ${status}`;
+}
+
 async function _checkAuth(url, pw) {
   const r = await fetch(`${url}/verify`, {
     method: 'POST',

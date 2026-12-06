@@ -113,9 +113,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
-      const parsed = data.recipe;
-      populateForm(parsed);
+      if (!resp.ok) throw new Error(workerErrorMessage(resp.status, data));
+      if (!data.recipe || typeof data.recipe !== 'object') throw new Error('Palvelin palautti odottamattoman vastauksen.');
+      populateForm(data.recipe);
       toast('Resepti poimittu kuvasta!');
     } catch (e) {
       console.error(e);
