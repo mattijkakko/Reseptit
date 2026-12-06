@@ -36,6 +36,55 @@ Tärkeää:
 
 const encoder = new TextEncoder();
 
+const MAX_TEXT = 2000;
+const MAX_ITEMS = 100;
+
+// Model output is untrusted: keep only the fields the form uses, with the
+// types it expects. Numbers are accepted where text is expected and
+// converted, anything else is dropped.
+function text(value) {
+  if (typeof value === 'string') return value.trim().slice(0, MAX_TEXT);
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  return '';
+}
+
+function textList(value) {
+  if (!Array.isArray(value)) return [];
+  return value.map(text).filter(Boolean).slice(0, MAX_ITEMS);
+}
+
+function normalizeRecipe(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+
+  const sections = (Array.isArray(raw.sections) ? raw.sections : [])
+    .filter(s => s && typeof s === 'object')
+    .slice(0, MAX_ITEMS)
+    .map(s => ({
+      name: text(s.name),
+      ingredients: (Array.isArray(s.ingredients) ? s.ingredients : [])
+        .filter(i => i && typeof i === 'object')
+        .slice(0, MAX_ITEMS)
+        .map(i => ({ amount: text(i.amount), unit: text(i.unit), name: text(i.name) }))
+        .filter(i => i.amount || i.unit || i.name),
+    }))
+    .filter(s => s.name || s.ingredients.length);
+
+  const servings = Number(raw.servings);
+  const recipe = {
+    title: text(raw.title),
+    servings: Number.isFinite(servings) && servings > 0 ? servings : null,
+    servingsUnit: text(raw.servingsUnit),
+    sections,
+    instructions: textList(raw.instructions),
+    notes: text(raw.notes),
+    tags: [...new Set(textList(raw.tags))].slice(0, 10),
+  };
+
+  // An empty answer would clear the form and still look like a success.
+  const hasContent = recipe.title || sections.some(s => s.ingredients.length) || recipe.instructions.length;
+  return hasContent ? recipe : null;
+}
+
 function timingSafeEqual(a, b) {
   const aBytes = encoder.encode(a);
   const bBytes = encoder.encode(b);
@@ -122,16 +171,22 @@ async function analyze(request, env, cors) {
     return json({ error: 'Analyysi epäonnistui' }, status, cors);
   }
 
-  const data = await upstream.json();
-  const text = data.content?.find(c => c.type === 'text')?.text || '';
-  const match = text.match(/\{[\s\S]*\}/);
-  let recipe;
+  let data;
   try {
-    recipe = match ? JSON.parse(match[0]) : null;
+    data = await upstream.json();
+  } catch (e) {
+    console.error('Anthropic API returned non-JSON', e);
+    return json({ error: 'Analyysi epäonnistui' }, 502, cors);
+  }
+  const answer = data?.content?.find?.(c => c?.type === 'text')?.text;
+  const match = typeof answer === 'string' ? answer.match(/\{[\s\S]*\}/) : null;
+  let recipe = null;
+  try {
+    recipe = match ? normalizeRecipe(JSON.parse(match[0])) : null;
   } catch {
     recipe = null;
   }
-  if (!recipe || typeof recipe !== 'object') {
+  if (!recipe) {
     return json({ error: 'Kuvasta ei saatu reseptiä' }, 422, cors);
   }
   return json({ recipe }, 200, cors);
