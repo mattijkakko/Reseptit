@@ -13,7 +13,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   render();
 
   document.getElementById('btn-edit').addEventListener('click', () => {
-    location.href = `lisaa.html?id=${id}`;
+    location.href = `lisaa.html?id=${encodeURIComponent(id)}`;
   });
   document.getElementById('btn-delete').addEventListener('click', () => {
     if (confirm(`Poistetaanko resepti "${recipe.title}"?`)) {

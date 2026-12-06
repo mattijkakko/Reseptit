@@ -1,7 +1,9 @@
 document.addEventListener('DOMContentLoaded', async () => {
   await requireAuth();
 
+  // Only edit when ?id= matches a saved recipe; any other id opens a new recipe.
   const editId = new URLSearchParams(location.search).get('id');
+  const existing = editId ? getRecipe(editId) : null;
   let imageBase64 = null;
   let tags = [];
 
@@ -43,8 +45,19 @@ document.addEventListener('DOMContentLoaded', async () => {
       document.getElementById('upload-hint').style.display = 'none';
     } catch (e) {
       console.error(e);
+      clearImage(); // don't keep (and later analyze) the previously selected image
       toast('Kuvan lukeminen epäonnistui.');
+    } finally {
+      fileInput.value = ''; // allow picking the same file again
     }
+  }
+
+  function clearImage() {
+    imageBase64 = null;
+    previewImg.removeAttribute('src');
+    previewImg.style.display = 'none';
+    analyzeBtn.disabled = true;
+    document.getElementById('upload-hint').style.display = '';
   }
 
   function toJpegDataUrl(file) {
@@ -52,16 +65,25 @@ document.addEventListener('DOMContentLoaded', async () => {
       const url = URL.createObjectURL(file);
       const img = new Image();
       img.onload = () => {
-        const scale = Math.min(1, MAX_IMAGE_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(img.naturalWidth * scale);
-        canvas.height = Math.round(img.naturalHeight * scale);
-        const ctx = canvas.getContext('2d');
-        ctx.fillStyle = '#fff'; // transparent PNG areas would otherwise turn black
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        URL.revokeObjectURL(url);
-        resolve(canvas.toDataURL('image/jpeg', 0.85));
+        try {
+          const scale = Math.min(1, MAX_IMAGE_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+          const canvas = document.createElement('canvas');
+          // At least 1 px, or an extreme aspect ratio rounds a side to 0 and yields "data:,".
+          canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+          canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) throw new Error('Canvas 2D context unavailable');
+          ctx.fillStyle = '#fff'; // transparent PNG areas would otherwise turn black
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+          if (!dataUrl.startsWith('data:image/jpeg')) throw new Error('JPEG encoding failed');
+          resolve(dataUrl);
+        } catch (e) {
+          reject(e); // otherwise the promise never settles and no error is shown
+        } finally {
+          URL.revokeObjectURL(url);
+        }
       };
       img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Image decode failed')); };
       img.src = url;
@@ -125,12 +147,9 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // ── Load existing recipe for editing ─────────────────────────────────
-  if (editId) {
-    const existing = getRecipe(editId);
-    if (existing) {
-      document.getElementById('page-title').textContent = 'Muokkaa reseptiä';
-      populateForm(existing);
-    }
+  if (existing) {
+    document.getElementById('page-title').textContent = 'Muokkaa reseptiä';
+    populateForm(existing);
   } else {
     addSection({ name: '', ingredients: [{}] });
     addStep('');
@@ -279,7 +298,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const servingsUnit = document.getElementById('servings-unit').value.trim() || 'annosta';
 
     const recipe = {
-      id: editId || generateId(),
+      id: existing ? existing.id : generateId(),
       title,
       servings,
       servingsUnit,
@@ -287,11 +306,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       instructions,
       notes: document.getElementById('notes').value.trim(),
       tags: [...tags],
-      createdAt: editId ? getRecipe(editId)?.createdAt : new Date().toISOString(),
+      createdAt: existing ? existing.createdAt : new Date().toISOString(),
     };
 
     upsertRecipe(recipe);
-    location.href = `resepti.html?id=${recipe.id}`;
+    location.href = `resepti.html?id=${encodeURIComponent(recipe.id)}`;
   }
 
   function esc(s) { return escapeHtml(s); }
