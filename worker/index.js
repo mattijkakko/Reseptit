@@ -195,33 +195,43 @@ async function analyze(request, env, cors) {
 export default {
   async fetch(request, env) {
     const cors = corsHeaders(request, env);
-
-    if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: cors });
+    try {
+      return await handle(request, env, cors);
+    } catch (e) {
+      // Unexpected failure (e.g. the rate limiter): answer with CORS headers
+      // so the browser can read the status, and keep details in the logs.
+      console.error('Unhandled error', e);
+      return json({ error: 'Palvelinvirhe' }, 500, cors);
     }
-    if (request.method !== 'POST') {
-      return json({ error: 'Metodia ei tueta' }, 405, cors);
-    }
-
-    // Throttle per client IP before checking the password, so the password
-    // can't be brute-forced quickly.
-    const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
-    const { success } = await env.RATE_LIMITER.limit({ key: ip });
-    if (!success) return json({ error: 'Liian monta pyyntöä, yritä hetken päästä' }, 429, cors);
-
-    if (!env.AUTH_PASSWORD || !env.ANTHROPIC_API_KEY || !env.MODEL) {
-      console.error('Worker is missing AUTH_PASSWORD, ANTHROPIC_API_KEY or MODEL');
-      return json({ error: 'Palvelin on konfiguroitu väärin' }, 500, cors);
-    }
-
-    const password = request.headers.get('X-Auth-Password') || '';
-    if (!timingSafeEqual(password, env.AUTH_PASSWORD)) {
-      return json({ error: 'Luvaton pyyntö' }, 401, cors);
-    }
-
-    const { pathname } = new URL(request.url);
-    if (pathname === '/verify') return json({ ok: true }, 200, cors);
-    if (pathname === '/analyze') return analyze(request, env, cors);
-    return json({ error: 'Ei löydy' }, 404, cors);
   },
 };
+
+async function handle(request, env, cors) {
+  if (request.method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: cors });
+  }
+  if (request.method !== 'POST') {
+    return json({ error: 'Metodia ei tueta' }, 405, cors);
+  }
+
+  // Throttle per client IP before checking the password, so the password
+  // can't be brute-forced quickly.
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const { success } = await env.RATE_LIMITER.limit({ key: ip });
+  if (!success) return json({ error: 'Liian monta pyyntöä, yritä hetken päästä' }, 429, cors);
+
+  if (!env.AUTH_PASSWORD || !env.ANTHROPIC_API_KEY || !env.MODEL) {
+    console.error('Worker is missing AUTH_PASSWORD, ANTHROPIC_API_KEY or MODEL');
+    return json({ error: 'Palvelin on konfiguroitu väärin' }, 500, cors);
+  }
+
+  const password = request.headers.get('X-Auth-Password') || '';
+  if (!timingSafeEqual(password, env.AUTH_PASSWORD)) {
+    return json({ error: 'Luvaton pyyntö' }, 401, cors);
+  }
+
+  const { pathname } = new URL(request.url);
+  if (pathname === '/verify') return json({ ok: true }, 200, cors);
+  if (pathname === '/analyze') return analyze(request, env, cors);
+  return json({ error: 'Ei löydy' }, 404, cors);
+}
