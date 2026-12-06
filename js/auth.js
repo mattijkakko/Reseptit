@@ -69,7 +69,7 @@ async function requireAuth() {
     }
     if (res.ok) return;
     if (!res.unauthorized) {
-      toast(res.message + ' Kuvan analysointi ei ehkä toimi.', 6000);
+      toast(res.message.replace(/[.!?]?$/, '.') + ' Kuvan analysointi ei ehkä toimi.', 6000);
       return;
     }
   }
