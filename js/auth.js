@@ -27,21 +27,51 @@ function workerErrorMessage(status, data) {
   return `HTTP ${status}`;
 }
 
+// Returns { ok: true } or { ok: false, unauthorized, message }. Throws on a
+// network error (including a CORS rejection).
 async function _checkAuth(url, pw) {
   const r = await fetch(`${url}/verify`, {
     method: 'POST',
     headers: { 'X-Auth-Password': pw },
   });
-  return r.ok;
+  if (r.ok) return { ok: true };
+  if (r.status === 401) return { ok: false, unauthorized: true, message: 'Väärä salasana.' };
+  const data = await r.json().catch(() => ({}));
+  return { ok: false, unauthorized: false, message: workerErrorMessage(r.status, data) };
+}
+
+// Shared by all pages (auth.js is loaded before every page script).
+function toast(msg, duration = 3000) {
+  let el = document.getElementById('toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'toast';
+    el.className = 'toast';
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(el._timer);
+  el._timer = setTimeout(() => el.classList.remove('show'), duration);
 }
 
 async function requireAuth() {
   const url = getWorkerUrl();
   const pw  = getPassword();
   if (url && pw) {
+    // Recipes live in localStorage, so only a definite 401 locks the user out.
+    // Rate limits, server errors and network failures keep the saved login.
+    let res;
     try {
-      if (await _checkAuth(url, pw)) return;
-    } catch {}
+      res = await _checkAuth(url, pw);
+    } catch {
+      res = { ok: false, unauthorized: false, message: 'Palvelimeen ei saatu yhteyttä.' };
+    }
+    if (res.ok) return;
+    if (!res.unauthorized) {
+      toast(res.message + ' Kuvan analysointi ei ehkä toimi.', 6000);
+      return;
+    }
   }
   await new Promise(resolve => _showLogin(resolve));
 }
@@ -84,12 +114,13 @@ function _showLogin(onSuccess) {
     errEl.hidden = true;
 
     try {
-      if (await _checkAuth(url, pw)) {
+      const res = await _checkAuth(url, pw);
+      if (res.ok) {
         _saveAuth(url, pw);
         overlay.remove();
         onSuccess();
       } else {
-        _showErr('Väärä salasana tai Worker-osoite.');
+        _showErr(res.message);
       }
     } catch {
       _showErr('Yhteys epäonnistui. Tarkista Worker-osoite.');
