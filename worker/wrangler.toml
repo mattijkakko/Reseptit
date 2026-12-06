@@ -1,6 +1,8 @@
 name = "resepti-proxy"
 main = "index.js"
 compatibility_date = "2025-05-01"
+# Serve only the production URL, not a separate URL for every uploaded version.
+preview_urls = false
 
 # Deployed by .github/workflows/deploy-worker.yml on every push to main that
 # touches worker/. Secrets are kept in Cloudflare and survive deploys:
