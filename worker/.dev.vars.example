@@ -1,0 +1,6 @@
+# Copy to worker/.dev.vars for `npx wrangler dev`. .dev.vars is git-ignored.
+# Use made-up values: never put the real password or API key here.
+AUTH_PASSWORD=local-test-password
+ANTHROPIC_API_KEY=fake-key-for-local-testing
+# Overrides ALLOWED_ORIGINS from wrangler.toml for local development only.
+ALLOWED_ORIGINS=http://localhost:8000

@@ -1,0 +1,6 @@
+# Local Worker secrets and state (see worker/README.md)
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.wrangler/
+node_modules/
